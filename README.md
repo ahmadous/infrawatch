@@ -109,3 +109,5 @@ docker compose -p infrawatch-deploy-test -f compose.deploy.yaml up -d --build --
 Le dashboard est disponible sur `http://127.0.0.1:8080/` et Swagger sur `http://127.0.0.1:8080/docs`. Nginx transmet les requêtes API et Socket.IO au backend ; Kafka n'est pas exposé sur la machine hôte. Arrêt : `docker compose -p infrawatch-deploy-test -f compose.deploy.yaml down`.
 
 Cette configuration est liée à `127.0.0.1` et sert à un essai local. Elle ne constitue pas un déploiement public Render : une plateforme adaptée, HTTPS et une configuration de sécurité sont nécessaires avant toute exposition. Les données de l'application restent volatiles.
+
+Pour la configuration envisagée sur Render et Aiven, consulter [docs/DEPLOIEMENT-RENDER.md](docs/DEPLOIEMENT-RENDER.md). Elle ne confirme pas qu’un déploiement distant a réussi.

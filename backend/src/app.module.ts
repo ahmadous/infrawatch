@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit, Param, Patch, Post } from '@nestjs/common';
 import { IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Kafka, Producer, Consumer, logLevel } from 'kafkajs';
+import { ConnectionOptions } from 'tls';
 import { randomUUID } from 'crypto';
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server } from 'socket.io';
@@ -38,7 +39,13 @@ class LiveGateway {
 @Injectable()
 class EventService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EventService.name);
-  private readonly kafka = new Kafka({ clientId: 'infrawatch', brokers: [process.env.KAFKA_BROKER ?? 'localhost:9092'], logLevel: logLevel.ERROR });
+  private readonly kafka = new Kafka({ clientId: 'infrawatch', brokers: [process.env.KAFKA_BROKER ?? 'localhost:9092'], logLevel: logLevel.ERROR, ...(process.env.KAFKA_TLS === 'true' ? { ssl: this.kafkaTls() } : {}) });
+  private kafkaTls(): ConnectionOptions {
+    const names = ['KAFKA_CA', 'KAFKA_CERT', 'KAFKA_KEY'] as const;
+    const values = names.map(name => process.env[name]?.replace(/\\n/g, '\n'));
+    if (values.some(value => !value)) throw new Error('KAFKA_CA, KAFKA_CERT et KAFKA_KEY sont requis avec KAFKA_TLS=true');
+    return { ca: [values[0]!], cert: values[1]!, key: values[2]! };
+  }
   private readonly producer: Producer = this.kafka.producer();
   private readonly consumer: Consumer = this.kafka.consumer({ groupId: `infrawatch-demo-${randomUUID()}` });
   private timer?: NodeJS.Timeout;
@@ -50,10 +57,12 @@ class EventService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     await this.producer.connect();
-    const admin = this.kafka.admin();
-    await admin.connect();
-    try { await admin.createTopics({ waitForLeaders: true, topics: [{ topic: 'monitoring.events', numPartitions: 1, replicationFactor: 1 }] }); }
-    finally { await admin.disconnect(); }
+    if (process.env.KAFKA_CREATE_TOPIC !== 'false') {
+      const admin = this.kafka.admin();
+      await admin.connect();
+      try { await admin.createTopics({ waitForLeaders: true, topics: [{ topic: 'monitoring.events', numPartitions: 1, replicationFactor: 1 }] }); }
+      finally { await admin.disconnect(); }
+    }
     await this.consumer.connect();
     await this.consumer.subscribe({ topic: 'monitoring.events', fromBeginning: false });
     await this.consumer.run({ eachMessage: async ({ message }) => {
