@@ -50,6 +50,10 @@ class EventService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     await this.producer.connect();
+    const admin = this.kafka.admin();
+    await admin.connect();
+    try { await admin.createTopics({ waitForLeaders: true, topics: [{ topic: 'monitoring.events', numPartitions: 1, replicationFactor: 1 }] }); }
+    finally { await admin.disconnect(); }
     await this.consumer.connect();
     await this.consumer.subscribe({ topic: 'monitoring.events', fromBeginning: false });
     await this.consumer.run({ eachMessage: async ({ message }) => {

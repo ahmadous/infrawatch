@@ -7,7 +7,7 @@ import './style.css';
 type Event = { id: string; source: string; type: 'CPU_USAGE' | 'MEMORY_USAGE'; value: number; timestamp: string };
 type Alert = { id: string; source: string; type: 'CPU_USAGE' | 'MEMORY_USAGE'; value: number; status: 'active' | 'acknowledged' | 'resolved'; createdAt: string };
 type Snapshot = { events: Event[]; alerts: Alert[] };
-const api = 'http://localhost:3000';
+const api = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
 const time = (date: string) => new Date(date).toLocaleTimeString('fr-FR');
 function App() {
   const [events, setEvents] = useState<Event[]>([]);

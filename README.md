@@ -97,3 +97,15 @@ Pour inspecter l'état de Kafka : `docker compose ps` depuis la racine. Si l'API
 ## Limites et évolutions
 
 Cette version privilégie une démonstration locale compréhensible : pas d'authentification, de base de données, de haute disponibilité ni de supervision des services. L'historique et les alertes sont volatils. Après reconnexion, seules les 100 mesures encore présentes en mémoire sont récupérables : il ne s'agit pas d'une garantie de livraison complète. Chaque démarrage crée un groupe Kafka de démonstration et ne rejoue pas l'historique précédent ; les offsets ne constituent pas une stratégie de reprise durable. L'acquittement n'est pas attribué à un utilisateur. Pour une mise en production, prévoir persistance, authentification et rôles, contrôle d'accès, rétention, stratégie de reprise/idempotence, observabilité, tests de charge et sécurisation des connexions. Les couleurs et les états ne remplacent pas une validation UX et accessibilité approfondie.
+
+## Exécution des trois services avec Docker
+
+Pour vérifier une configuration conteneurisée complète en local :
+
+```bash
+docker compose -p infrawatch-deploy-test -f compose.deploy.yaml up -d --build --wait
+```
+
+Le dashboard est disponible sur `http://127.0.0.1:8080/` et Swagger sur `http://127.0.0.1:8080/docs`. Nginx transmet les requêtes API et Socket.IO au backend ; Kafka n'est pas exposé sur la machine hôte. Arrêt : `docker compose -p infrawatch-deploy-test -f compose.deploy.yaml down`.
+
+Cette configuration est liée à `127.0.0.1` et sert à un essai local. Elle ne constitue pas un déploiement public Render : une plateforme adaptée, HTTPS et une configuration de sécurité sont nécessaires avant toute exposition. Les données de l'application restent volatiles.
