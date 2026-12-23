@@ -88,7 +88,29 @@ cd ../frontend && npm run build
 
 Avec les trois services démarrés, lancer le test d'intégration depuis la racine : `node tests/integration.cjs`. Il vérifie la validation, le passage par Kafka, les états d'alerte et la reconnexion Socket.IO après une rupture du transport. Pour vérifier spécifiquement le trajet des mesures simulées (API → Kafka → Socket.IO), lancer `node tests/simulator-path.cjs` après compilation du backend, avec Kafka local démarré sur le port 9092.
 
-Pour un essai de charge local : `RATE=833 SECONDS=10 CONCURRENCY=100 node tests/load.cjs`. Le script accepte une durée maximale de 60 secondes et affiche le nombre réellement envoyé, les réponses HTTP, les événements observés et les délais. Il charge fortement l'API, Kafka et le dashboard : effectuer ce test seul, hors démonstration, sur une instance locale dédiée. Un événement non observé par le client Socket.IO ne prouve pas à lui seul une perte dans Kafka ; un délai HTTP ne prouve pas que la publication a échoué. Les horloges doivent être synchronisées pour interpréter les latences.
+### Refaire le test de charge
+
+Depuis la racine du projet, lorsque les trois services sont démarrés avec `compose.deploy.yaml`, installer les dépendances du frontend si nécessaire :
+
+```bash
+npm ci --prefix frontend
+```
+
+Commencer par un essai de 1 000 événements :
+
+```bash
+API_URL=http://127.0.0.1:8080 RATE=100 SECONDS=10 CONCURRENCY=100 node tests/load.cjs
+```
+
+Pour viser 49 980 événements à 833 par seconde pendant une minute :
+
+```bash
+API_URL=http://127.0.0.1:8080 RATE=833 SECONDS=60 CONCURRENCY=100 node tests/load.cjs
+```
+
+Si le backend est lancé directement sur le port 3000, retirer `API_URL` ou le remplacer par `http://localhost:3000`. Le script accepte jusqu'à 60 secondes de durée cible ; si la machine ne tient pas la cadence, l'envoi prend plus longtemps. Comparer `attempted` (requêtes tentées), `accepted` (réponses 201), `failedOrTimedOut`, `observedAccepted` (événements reçus par le client Socket.IO), `timeToStartAllSeconds` et `achievedStartsPerSecond`. La latence mesurée va de l'horodatage API à la réception Socket.IO ; elle n'inclut pas le rendu visuel.
+
+Ce test charge fortement l'API, Kafka et le dashboard : utiliser uniquement une instance locale dédiée. Un événement non observé par le client Socket.IO ne prouve pas à lui seul une perte dans Kafka ; un délai HTTP ne prouve pas que la publication a échoué. Les horloges doivent être synchronisées pour interpréter les latences.
 
 Les résultats du premier essai sont dans [docs/RESULTATS-CHARGE.md](docs/RESULTATS-CHARGE.md) : cet essai précède le changement du simulateur et ne valide pas les performances de la version actuelle. Les notes de démonstration et les pistes d'architecture pour le cas PGS sont dans [docs/PRESENTATION.md](docs/PRESENTATION.md).
 
@@ -100,13 +122,13 @@ Cette version privilégie une démonstration locale compréhensible : pas d'auth
 
 ## Exécution des trois services avec Docker
 
-Pour vérifier une configuration conteneurisée complète en local :
+Depuis la racine du projet, pour démarrer les trois services en local :
 
 ```bash
-docker compose -p infrawatch-deploy-test -f compose.deploy.yaml up -d --build --wait
+docker compose -p infrawatch-full -f compose.deploy.yaml up -d --build --wait
 ```
 
-Le dashboard est disponible sur `http://127.0.0.1:8080/` et Swagger sur `http://127.0.0.1:8080/docs`. Nginx transmet les requêtes API et Socket.IO au backend ; Kafka n'est pas exposé sur la machine hôte. Arrêt : `docker compose -p infrawatch-deploy-test -f compose.deploy.yaml down`.
+Le dashboard est disponible sur `http://127.0.0.1:8080/` et Swagger sur `http://127.0.0.1:8080/docs`. Nginx transmet les requêtes API et Socket.IO au backend ; Kafka n'est pas exposé sur la machine hôte. Arrêt : `docker compose -p infrawatch-full -f compose.deploy.yaml down`.
 
 Cette configuration est liée à `127.0.0.1` et sert à un essai local. Elle ne constitue pas un déploiement public Render : une plateforme adaptée, HTTPS et une configuration de sécurité sont nécessaires avant toute exposition. Les données de l'application restent volatiles.
 
