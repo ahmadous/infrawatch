@@ -41,7 +41,7 @@ Pour arrêter, utiliser `Ctrl+C` dans chacun des deux terminaux, puis exécuter 
 ## Architecture et décisions
 
 ```text
-Simulateur / POST /events -> NestJS -> topic Kafka monitoring.events
+Simulateur -> POST /events (NestJS) -> topic Kafka monitoring.events
                                             |
                                  consumer NestJS
                                             |
@@ -50,7 +50,7 @@ Simulateur / POST /events -> NestJS -> topic Kafka monitoring.events
                                 Socket.IO -> React / ECharts
 ```
 
-- Le simulateur intégré produit une mesure CPU et une mesure mémoire pour chacun des trois serveurs toutes les trois secondes par le même producteur Kafka que l'API.
+- Le simulateur intégré envoie une mesure CPU et une mesure mémoire pour chacun des trois serveurs à `POST /events` toutes les trois secondes. Le bouton d'incident envoie lui aussi sa mesure à cette route. Les données sont donc soumises à la même validation HTTP avant publication dans Kafka. La requête interne utilise l'interface locale et le port `PORT` (3000 par défaut) ; `SIMULATOR_API_URL` permet de cibler une autre URL pour les tests. En cas d'échec, aucun contournement direct vers Kafka n'est utilisé ; le prochain cycle périodique réessaie.
 - `POST /events` valide `source`, `value` entre 0 et 100 et le type facultatif (`CPU_USAGE` par défaut ou `MEMORY_USAGE`) ; l'API ajoute un identifiant, une unité et une date UTC avant publication. La réponse 201 confirme la publication, pas encore l'affichage.
 - Le consumer lit les événements, conserve les 100 dernières mesures et les diffuse aux navigateurs. Chaque graphique affiche les 30 dernières mesures disponibles pour son type. `GET /snapshot` fournit l'état récent, notamment après reconnexion ; le client déduplique les événements par identifiant.
 - À partir de 90 %, une alerte critique est ouverte par couple source et métrique. Elle peut être acquittée, mais reste ouverte jusqu'à une mesure inférieure à 90 %, qui la résout. Les alertes sont limitées à 100 en mémoire.
@@ -86,11 +86,11 @@ cd backend && npm run build
 cd ../frontend && npm run build
 ```
 
-Avec les trois services démarrés, lancer le test d'intégration depuis la racine : `node tests/integration.cjs`. Il vérifie la validation, le passage par Kafka, les états d'alerte et la reconnexion Socket.IO après une rupture du transport.
+Avec les trois services démarrés, lancer le test d'intégration depuis la racine : `node tests/integration.cjs`. Il vérifie la validation, le passage par Kafka, les états d'alerte et la reconnexion Socket.IO après une rupture du transport. Pour vérifier spécifiquement le trajet des mesures simulées (API → Kafka → Socket.IO), lancer `node tests/simulator-path.cjs` après compilation du backend, avec Kafka local démarré sur le port 9092.
 
 Pour un essai de charge local : `RATE=833 SECONDS=10 CONCURRENCY=100 node tests/load.cjs`. Le script accepte une durée maximale de 60 secondes et affiche le nombre réellement envoyé, les réponses HTTP, les événements observés et les délais. Il charge fortement l'API, Kafka et le dashboard : effectuer ce test seul, hors démonstration, sur une instance locale dédiée. Un événement non observé par le client Socket.IO ne prouve pas à lui seul une perte dans Kafka ; un délai HTTP ne prouve pas que la publication a échoué. Les horloges doivent être synchronisées pour interpréter les latences.
 
-Les résultats du premier essai sont dans [docs/RESULTATS-CHARGE.md](docs/RESULTATS-CHARGE.md). Les notes de démonstration et les pistes d'architecture pour le cas PGS sont dans [docs/PRESENTATION.md](docs/PRESENTATION.md).
+Les résultats du premier essai sont dans [docs/RESULTATS-CHARGE.md](docs/RESULTATS-CHARGE.md) : cet essai précède le changement du simulateur et ne valide pas les performances de la version actuelle. Les notes de démonstration et les pistes d'architecture pour le cas PGS sont dans [docs/PRESENTATION.md](docs/PRESENTATION.md).
 
 Pour inspecter l'état de Kafka : `docker compose ps` depuis la racine. Si l'API ne démarre pas, vérifier que Kafka est `healthy` et que le port 9092 est libre. Si le dashboard ne se connecte pas, vérifier que l'API écoute sur le port 3000. Le broker est paramétrable par `KAFKA_BROKER` pour l'API ; la configuration Compose annoncée ici suppose une API exécutée sur l'ordinateur hôte.
 

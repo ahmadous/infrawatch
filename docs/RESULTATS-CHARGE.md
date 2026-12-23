@@ -1,5 +1,7 @@
 # Essai de charge local — 17 décembre 2026
 
+> Cet essai a été réalisé avant la modification imposant au simulateur de passer par l’API HTTP. Il documente une version antérieure et ne démontre pas la capacité de la version actuelle.
+
 ## Méthode
 
 Commande : `RATE=833 SECONDS=60 CONCURRENCY=100 node tests/load.cjs`.

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit, Param, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Injectable, Logger, Module, OnApplicationBootstrap, OnModuleDestroy, OnModuleInit, Param, Patch, Post, ServiceUnavailableException } from '@nestjs/common';
 import { IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Kafka, Producer, Consumer, logLevel } from 'kafkajs';
 import { ConnectionOptions } from 'tls';
@@ -48,11 +48,8 @@ class EventService implements OnModuleInit, OnModuleDestroy {
   }
   private readonly producer: Producer = this.kafka.producer();
   private readonly consumer: Consumer = this.kafka.consumer({ groupId: `infrawatch-demo-${randomUUID()}` });
-  private timer?: NodeJS.Timeout;
   private events: MonitoringEvent[] = [];
   private alerts: Alert[] = [];
-  private publishing = false;
-  private readonly incidents = new Map<string, number>();
   constructor(private readonly gateway: LiveGateway) {}
 
   async onModuleInit() {
@@ -72,9 +69,8 @@ class EventService implements OnModuleInit, OnModuleDestroy {
         this.process(event);
       } catch (error) { this.logger.error('Message Kafka invalide', error); }
     } });
-    this.timer = setInterval(() => { void this.simulate(); }, 3000);
   }
-  async onModuleDestroy() { if (this.timer) clearInterval(this.timer); await this.consumer.disconnect(); await this.producer.disconnect(); }
+  async onModuleDestroy() { await this.consumer.disconnect(); await this.producer.disconnect(); }
   private isEvent(value: unknown): value is MonitoringEvent {
     if (!value || typeof value !== 'object') return false;
     const e = value as Record<string, unknown>;
@@ -95,28 +91,6 @@ class EventService implements OnModuleInit, OnModuleDestroy {
     await this.producer.send({ topic: 'monitoring.events', messages: [{ key: event.source, value: JSON.stringify(event) }] });
     return event;
   }
-  private async simulate() {
-    if (this.publishing) return;
-    this.publishing = true;
-    try {
-      for (const source of ['server-01', 'server-02', 'server-03']) {
-        for (const type of ['CPU_USAGE', 'MEMORY_USAGE'] as const) {
-          const active = (this.incidents.get(`${source}:${type}`) ?? 0) > Date.now();
-          if (!active) this.incidents.delete(`${source}:${type}`);
-          await this.publish({ source, type, value: active ? 96 : type === 'CPU_USAGE' ? Math.round(25 + Math.random() * 55) : Math.round(40 + Math.random() * 35) });
-        }
-      }
-    }
-    catch (error) { this.logger.error('Simulation : publication impossible', error); }
-    finally { this.publishing = false; }
-  }
-  async incident(input: IncidentDto) {
-    const source = input.source ?? 'server-01';
-    const type = input.type ?? 'CPU_USAGE';
-    const event = await this.publish({ source, type, value: 96 });
-    this.incidents.set(`${source}:${type}`, Date.now() + 20000);
-    return event;
-  }
   snapshot() { return { events: this.events, alerts: this.alerts }; }
   acknowledge(id: string) {
     const alert = this.alerts.find(a => a.id === id);
@@ -126,10 +100,61 @@ class EventService implements OnModuleInit, OnModuleDestroy {
     return alert;
   }
 }
+
+@Injectable()
+class SimulatorService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(SimulatorService.name);
+  private readonly apiUrl = process.env.SIMULATOR_API_URL ?? `http://127.0.0.1:${process.env.PORT ?? 3000}`;
+  private readonly incidents = new Map<string, number>();
+  private timer?: NodeJS.Timeout;
+  private publishing = false;
+
+  onApplicationBootstrap() { this.timer = setInterval(() => { void this.simulate(); }, 3000); }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
+  private async sendToApi(input: CreateEventDto): Promise<MonitoringEvent> {
+    try {
+      const response = await fetch(new URL('/events', this.apiUrl), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json() as MonitoringEvent;
+    } catch (error) {
+      this.logger.error(`Envoi de la mesure simulée à l’API impossible : ${error instanceof Error ? error.message : 'erreur inconnue'}`);
+      throw new ServiceUnavailableException('Impossible d’envoyer la mesure simulée à l’API');
+    }
+  }
+
+  private async simulate() {
+    if (this.publishing) return;
+    this.publishing = true;
+    try {
+      for (const source of ['server-01', 'server-02', 'server-03']) {
+        for (const type of ['CPU_USAGE', 'MEMORY_USAGE'] as const) {
+          const active = (this.incidents.get(`${source}:${type}`) ?? 0) > Date.now();
+          if (!active) this.incidents.delete(`${source}:${type}`);
+          await this.sendToApi({ source, type, value: active ? 96 : type === 'CPU_USAGE' ? Math.round(25 + Math.random() * 55) : Math.round(40 + Math.random() * 35) });
+        }
+      }
+    }
+    catch { /* sendToApi a déjà journalisé l'erreur ; le prochain cycle réessaie. */ }
+    finally { this.publishing = false; }
+  }
+  async incident(input: IncidentDto) {
+    const source = input.source ?? 'server-01';
+    const type = input.type ?? 'CPU_USAGE';
+    const event = await this.sendToApi({ source, type, value: 96 });
+    this.incidents.set(`${source}:${type}`, Date.now() + 20000);
+    return event;
+  }
+}
 @ApiTags('Supervision')
 @Controller()
 class AppController {
-  constructor(private readonly events: EventService) {}
+  constructor(private readonly events: EventService, private readonly simulator: SimulatorService) {}
   @Get('health') @ApiOperation({ summary: 'Vérifier que l’API répond', description: 'Ne vérifie pas la disponibilité actuelle de Kafka.' })
   @ApiResponse({ status: 200, description: 'Processus HTTP disponible' })
   health() { return { status: 'ok' }; }
@@ -142,12 +167,12 @@ class AppController {
   create(@Body() input: CreateEventDto) { return this.events.publish(input); }
   @Post('simulate/incident') @ApiOperation({ summary: 'Simuler un incident CPU ou mémoire', description: 'Publie une mesure à 96 % et maintient la simulation environ 20 secondes.' })
   @ApiBody({ type: IncidentDto, required: false })
-  incident(@Body() input: IncidentDto = {}) { return this.events.incident(input); }
+  incident(@Body() input: IncidentDto = {}) { return this.simulator.incident(input); }
   @Patch('alerts/:id/acknowledge') @ApiOperation({ summary: 'Acquitter une alerte active', description: 'Indique une prise en charge ; l’alerte reste ouverte jusqu’au retour à une valeur normale.' })
   @ApiParam({ name: 'id', description: 'Identifiant d’une alerte active disponible dans le snapshot' })
   @ApiResponse({ status: 200, description: 'Alerte acquittée' })
   @ApiResponse({ status: 400, description: 'Alerte introuvable ou déjà traitée' })
   acknowledge(@Param('id') id: string) { return this.events.acknowledge(id); }
 }
-@Module({ controllers: [AppController], providers: [EventService, LiveGateway] })
+@Module({ controllers: [AppController], providers: [EventService, SimulatorService, LiveGateway] })
 export class AppModule {}
